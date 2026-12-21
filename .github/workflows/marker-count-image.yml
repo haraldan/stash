@@ -1,0 +1,120 @@
+# Fork only: builds v0.32.1 plus the scene marker count sort, for personal use.
+name: Marker count image
+
+on:
+  push:
+    branches:
+      - v0.32.1-marker-count
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: marker-count-image
+  cancel-in-progress: true
+
+env:
+  BASE_IMAGE: stashapp/stash:v0.32.1
+  VERSION: v0.32.1-markers
+
+jobs:
+  test-backend:
+    name: Backend tests (v0.32.1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Database integration tests
+        run: go test -tags "sqlite_stat4 sqlite_math_functions integration" ./pkg/sqlite/...
+
+  test-ui:
+    name: UI checks (v0.32.1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm install -g pnpm@10.33.0
+      - run: make pre-ui
+      - run: make generate-ui
+      - run: make validate-ui
+
+  # Checks the upstream PR branch too, without holding up the image
+  upstream-backend:
+    name: Backend tests (PR branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: scene-marker-count-sort
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Database integration tests
+        run: go test -tags "sqlite_stat4 sqlite_math_functions integration" ./pkg/sqlite/...
+
+  upstream-ui:
+    name: UI checks (PR branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: scene-marker-count-sort
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm install -g pnpm@10.33.0
+      - run: make pre-ui
+      - run: make generate-ui
+      - run: make validate-ui
+
+  image:
+    needs: [test-backend, test-ui]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      # ghcr.io requires a lowercase name
+      - name: Set image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/stash" >> "$GITHUB_ENV"
+
+      - name: Build stash
+        run: |
+          docker build --target backend \
+            --build-arg GITHASH="${GITHUB_SHA::8}" \
+            --build-arg STASH_VERSION="$VERSION" \
+            -t stash-backend -f docker/build/x86_64/Dockerfile .
+
+      # Only the binary is replaced, so the runtime matches the official image
+      - name: Add binary to the official image
+        run: |
+          docker build -t "$IMAGE:$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" - <<EOF
+          FROM $BASE_IMAGE
+          COPY --from=stash-backend /stash/stash /usr/bin/stash
+          EOF
+
+      - name: Smoke test
+        run: |
+          docker run --rm "$IMAGE:$VERSION" stash --version
+          docker run -d --name smoke -p 9999:9999 "$IMAGE:$VERSION"
+          curl --fail --silent --show-error --retry 15 --retry-delay 2 --retry-all-errors \
+            http://localhost:9999/healthz || { docker logs smoke; exit 1; }
+          docker rm -f smoke
+
+      - name: Push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION"
