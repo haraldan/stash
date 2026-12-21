@@ -1190,6 +1190,7 @@ var sceneSortOptions = sortOptions{
 	"interactive_speed",
 	"last_o_at",
 	"last_played_at",
+	"marker_count",
 	"movie_scene_number",
 	"o_counter",
 	"organized",
@@ -1268,6 +1269,8 @@ func (qb *SceneStore) setSceneSort(query *queryBuilder, findFilter *models.FindF
 		query.sortAndPagination += getCountSort(sceneTable, scenesTagsTable, sceneIDColumn, direction)
 	case "performer_count":
 		query.sortAndPagination += getCountSort(sceneTable, performersScenesTable, sceneIDColumn, direction)
+	case "marker_count":
+		query.sortAndPagination += getCountSort(sceneTable, sceneMarkerTable, sceneIDColumn, direction)
 	case "file_count":
 		query.sortAndPagination += getCountSort(sceneTable, scenesFilesTable, sceneIDColumn, direction)
 	case "path":
