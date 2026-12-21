@@ -107,7 +107,7 @@ jobs:
       - name: Smoke test
         run: |
           docker run --rm "$IMAGE:$VERSION" stash --version
-          docker run -d --name smoke -p 9999:9999 "$IMAGE:$VERSION"
+          docker run -d --name smoke -p 9999:9999 -v smoke-config:/root/.stash "$IMAGE:$VERSION"
           curl --fail --silent --show-error --retry 15 --retry-delay 2 --retry-all-errors \
             http://localhost:9999/healthz || { docker logs smoke; exit 1; }
           docker rm -f smoke
